@@ -485,7 +485,7 @@ const HOSTILE: &[&str] = &[
     "return /a{999999999}/.test('a')",
     "return /a{2,1}/",
     "return new RegExp('(?:a|b)*'.repeat(10000)).test('ab'.repeat(1000))",
-    // Small: a regex's backtracking can't be interrupted by the run's timeout.
+    // Small: the run's timeout stops a regex's backtracking only when the search starts over.
     "return /(a+)+$/.test('a'.repeat(16) + 'b')",
     "return /(a|a)*b/.test('a'.repeat(16))",
     "return /(?<n>a)\\k<m>/",

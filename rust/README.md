@@ -165,8 +165,9 @@ Known differences:
 
 ## Known issues
 
-- A regular expression's backtracking can't be interrupted: one match (`/(a|a)*b/` on a long run of `a`s) runs past
-  `timeout_ms` and `slice_ms`, as in the reference. `regress` has no step budget; bound untrusted patterns or inputs.
+- A regular expression's backtracks count as steps, so `max_steps` stops one that backtracks without end (`/(a|a)*b/`
+  on a long run of `a`s). `timeout_ms` and `slice_ms` stop it too, but only when it next starts over, which may be at
+  four times the time it has taken. The reference stops at neither.
 - A saved state changed since it was saved is refused (its header holds a hash of it), but resuming doesn't validate a
   forged one in full and may panic (in safe Rust): store saved states as you would code.
 - The run drops what a host gives it without recursing, at any depth, but a `HostValue` a host makes and drops itself

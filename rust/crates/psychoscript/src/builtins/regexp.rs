@@ -728,20 +728,41 @@ impl Subject {
     }
 }
 
-/// The leftmost match starting at or after `start`.
+/// The backtracks a search may make for the price of its call: about as much work as the call's fifty steps.
+const FREE_BACKTRACKS: usize = 64;
+
+/// The leftmost match starting at or after `start`, of the regex `re` reads from the run.
+///
+/// A search has no bound of its own (`/(a+)+$/` doubles its work with each `a`), so its backtracks count as steps. It
+/// gets a few for nothing. When they run out they are charged, the run checks its limits as a loop would, and the
+/// search starts again with four times as many. So it stops at the same backtrack on every machine, and one that ends
+/// is charged less than one and a half times the backtracks it needs.
 pub fn find(
-    re: &regress::Regex,
+    vm: &mut Vm,
+    re: impl Fn(&Vm) -> &regress::Regex,
     unicode: bool,
     subject: &Subject,
     start: usize,
-) -> Option<regress::Match> {
+) -> Result<Option<regress::Match>, Value> {
     if start > subject.len() {
-        return None;
+        return Ok(None);
     }
-    match &subject.units {
-        None => re.find_from(&subject.text, start).next(),
-        Some(units) if unicode => re.find_from_utf16(units, start).next(),
-        Some(units) => re.find_from_ucs2(units, start).next(),
+    let mut backtracks = FREE_BACKTRACKS;
+    loop {
+        let (regex, budget) = (re(vm), backtracks as u64);
+        let found = match &subject.units {
+            None => regex.find_from_budgeted(&subject.text, start, budget),
+            Some(units) if unicode => regex.find_from_utf16_budgeted(units, start, budget),
+            Some(units) => regex.find_from_ucs2_budgeted(units, start, budget),
+        };
+        match found {
+            regress::BudgetedMatch::Match(m) => return Ok(Some(m)),
+            regress::BudgetedMatch::NoMatch => return Ok(None),
+            regress::BudgetedMatch::BudgetExhausted => {}
+        }
+        vm.fuel_steps(backtracks);
+        vm.check_time()?;
+        backtracks = backtracks.saturating_mul(4);
     }
 }
 
@@ -759,7 +780,7 @@ fn exec_raw(vm: &mut Vm, id: Id, subject: &Subject) -> Result<Option<regress::Ma
         return Ok(None);
     }
     let start = start as usize;
-    let m = find(data(vm, id).regex(), unicode, subject, start);
+    let m = find(vm, |vm| data(vm, id).regex(), unicode, subject, start)?;
     let m = match m {
         Some(m) if !sticky || m.start() == start => m,
         _ => {
@@ -1161,7 +1182,7 @@ pub fn string_search(vm: &mut Vm, s: StrId, pat: &Value) -> Res {
     let subject = Subject::new(vm, s);
     let r = data(vm, id);
     let (sticky, unicode) = (r.sticky(), r.full_unicode());
-    let m = find(r.regex(), unicode, &subject, 0);
+    let m = find(vm, |vm| data(vm, id).regex(), unicode, &subject, 0)?;
     Ok(Value::Num(match m {
         Some(m) if !sticky || m.start() == 0 => m.start() as f64,
         _ => -1.0,
@@ -1431,14 +1452,15 @@ pub fn string_split(vm: &mut Vm, s: StrId, re: Id, limit: Value) -> Res {
     let subject = Subject::new(vm, s);
     let r = data(vm, re);
     let unicode = r.full_unicode();
-    let compiled = Arc::clone(&r.compiled);
     let mut out: Vec<Value> = Vec::new();
     if lim == 0 {
         return Ok(vm.new_array(out));
     }
     let size = subject.len();
     if size == 0 {
-        if find(&compiled.regex, unicode, &subject, 0).is_some_and(|m| m.start() == 0) {
+        if find(vm, |vm| data(vm, re).regex(), unicode, &subject, 0)?
+            .is_some_and(|m| m.start() == 0)
+        {
             return Ok(vm.new_array(out));
         }
         return Ok(vm.new_array(vec![Value::Str(s)]));
@@ -1454,7 +1476,7 @@ pub fn string_split(vm: &mut Vm, s: StrId, re: Id, limit: Value) -> Res {
             }
         })?;
         iter += 1;
-        let Some(m) = find(&compiled.regex, unicode, &subject, q) else {
+        let Some(m) = find(vm, |vm| data(vm, re).regex(), unicode, &subject, q)? else {
             break;
         };
         if m.start() >= size {

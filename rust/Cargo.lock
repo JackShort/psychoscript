@@ -1585,7 +1585,7 @@ dependencies = [
  "oxc_str",
  "oxc_syntax",
  "psychoscript",
- "regress",
+ "regress 0.12.0 (git+https://github.com/ridiculousfish/regress?rev=371ab3947748d29f978bce3984ceae2416571334)",
  "rustc-hash 2.1.3",
  "serde_json",
  "tz-rs",
@@ -1642,7 +1642,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "psychoscript",
- "regress",
+ "regress 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "ring",
  "rustls",
  "serde_json",
@@ -1706,6 +1706,14 @@ name = "regress"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "regress"
+version = "0.12.0"
+source = "git+https://github.com/ridiculousfish/regress?rev=371ab3947748d29f978bce3984ceae2416571334#371ab3947748d29f978bce3984ceae2416571334"
 dependencies = [
  "memchr",
 ]

@@ -499,6 +499,30 @@ fn sparse_array_fuel_steps_count_against_max_steps() {
 }
 
 #[test]
+fn regex_backtracks_count_against_max_steps() {
+    let rt = Runtime::make().limits(steps(100_000));
+    for search in [
+        "/(a+)+$/.test(s)",
+        "s.match(/(a|a)*c/g)",
+        "s.search(/(.*)*c/)",
+        "s.replace(/(a+)+$/, '')",
+        "s.split(/(a+)+$/)",
+        // The same search over UTF-16 and over UCS-2.
+        "/(a+)+$/u.test(s + 'é')",
+        "/(a+)+$/.test(s + 'é')",
+    ] {
+        let out = rt.execute(&format!("const s = 'a'.repeat(40) + 'b'; return {search}"));
+        assert_eq!(failed(&out).kind, DiagnosticKind::StepExceeded, "{search}");
+    }
+    // One that ends gives its result, however often it started over, and an ordinary one costs only its call.
+    let out = rt.execute("return /(a+)+$/.test('a'.repeat(10) + 'b')");
+    assert_eq!(out.json().unwrap(), json!(false));
+    let rt = Runtime::make().limits(steps(200));
+    let out = rt.execute("return 'unit-17 at base'.match(/(\\d+) at (\\w+)/).slice(1)");
+    assert_eq!(out.json().unwrap(), json!(["17", "base"]));
+}
+
+#[test]
 #[should_panic(expected = "max_steps must be at least 1.")]
 fn runtime_limits_rejects_zero_max_steps() {
     let _ = Runtime::make().limits(steps(0));
