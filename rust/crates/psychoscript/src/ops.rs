@@ -386,6 +386,39 @@ impl Vm {
         Ok(self.truthy(&ret))
     }
 
+    /// Whether a host-items object's `has` hook knows a key that neither the object nor its prototypes have; `false`
+    /// for every other object and without the hook.
+    #[inline]
+    pub(crate) fn host_item_has(&mut self, id: Id, key: Atom) -> Result<bool, Value> {
+        match &self.heap[id as usize].kind {
+            Kind::HostItems(hooks) if !matches!(hooks[4], Value::Undef) => {
+                let has = hooks[4];
+                self.host_item_asks(id, has, key)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn host_item_asks(&mut self, id: Id, has: Value, key: Atom) -> Result<bool, Value> {
+        if key <= SYM_LAST || self.has_key(id, key) || !self.is_callable(&has) {
+            return Ok(false);
+        }
+        let k = Value::Str(self.atoms.atom_str(key));
+        let outer = self.op_access;
+        self.op_access = false;
+        let r = self.call(&has, Value::Obj(id), &[k]);
+        self.op_access = outer;
+        let ret = r?;
+        // What `has` gives can't carry the labels of the hook's answer: one that has them fails.
+        #[cfg(feature = "labels")]
+        if ret.is_lbl() {
+            return Err(self.label_unsupported("A host-items object's has"));
+        }
+        Ok(self.truthy(&ret))
+    }
+
     /// A host-items object's `keys` hook, if set.
     #[inline]
     pub(crate) fn host_items_keys_hook(&self, id: Id) -> Option<Value> {
@@ -1787,7 +1820,7 @@ impl Vm {
             && !self.is_opaque_operand(k)
         {
             let key = self.key_of(k)?;
-            return Ok(self.has_key(*id, key));
+            return Ok(self.has_key(*id, key) || self.host_item_has(*id, key)?);
         }
         if let Value::Token(_) = o
             && !self.is_opaque_operand(k)

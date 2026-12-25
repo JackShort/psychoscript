@@ -58,6 +58,14 @@ fn runtime(writes: Arc<Mutex<Vec<String>>>) -> Runtime {
                     .keys(args.get(4)),
             )
         });
+        let make6 = HostFunction::direct(|ctx, args| {
+            ctx.host_items_with(
+                args.get(0),
+                HostItemsHooks::new(args.get(1))
+                    .keys(args.get(2))
+                    .has(args.get(3)),
+            )
+        });
         let echo = HostFunction::new(|args, _| args.into_iter().next().unwrap_or_default());
         [
             ("get", psychoscript::HostValue::Function(get)),
@@ -65,6 +73,7 @@ fn runtime(writes: Arc<Mutex<Vec<String>>>) -> Runtime {
             ("make", psychoscript::HostValue::Function(make)),
             ("make4", psychoscript::HostValue::Function(make4)),
             ("make5", psychoscript::HostValue::Function(make5)),
+            ("make6", psychoscript::HostValue::Function(make6)),
             ("echo", psychoscript::HostValue::Function(echo)),
         ]
     })
@@ -2083,5 +2092,77 @@ fn keys_hook_assign_into_host_target_computed_flag_and_enumerability_mutation() 
             "jsonVal": r#"{"Cube":"bracket:Cube"}"#,
             "mutEntries": [["0", "v:0"]]
         })
+    );
+}
+
+// ---------- `has`: membership ----------
+
+/// A `has` hook answers `in` and the own-key checks for keys that are the host's, and only for those: own,
+/// inherited and symbol keys never ask it, reads and enumeration don't either, and what it throws propagates.
+#[test]
+fn has_hook_answers_membership() {
+    let rt = runtime(Arc::default());
+    let out = result(
+        &rt,
+        r#"const data = { a: 1, 7: "seven" };
+        const asked = [];
+        let items;
+        items = make6(
+            { inherited: 1 },
+            (k) => data[k],
+            () => Object.keys(data),
+            function (k) {
+                if (this !== items || arguments.length !== 1) throw new Error("wrong call");
+                asked.push(k);
+                if (k === "bad") throw new RangeError("no such place");
+                return k in data ? k : "";
+            }
+        );
+        items.own = "O";
+        Object.defineProperty(items, "hidden", { value: 1, enumerable: false });
+        const checks = (k) => [
+            k in items,
+            Object.hasOwn(items, k),
+            items.hasOwnProperty(k),
+            items.propertyIsEnumerable(k),
+        ];
+        const mine = [checks("own"), checks("hidden"), checks(Symbol.iterator)];
+        const quiet = asked.length === 0;
+        const inherited = checks("inherited");
+        const reads = [items.a, Object.keys(items), { ...items }];
+        const quietReads = asked.length === 0;
+        const hosts = [checks("a"), checks(7), checks("none")];
+        let thrown;
+        try { "bad" in items } catch (e) { thrown = e instanceof RangeError && e.message }
+        const without = make6({}, (k) => data[k], () => Object.keys(data), undefined);
+        return { mine, quiet, inherited, reads, quietReads, hosts, thrown, asked,
+                 without: ["a" in without, Object.hasOwn(without, "a")] };"#,
+    );
+    assert_eq!(
+        out,
+        json!({
+            "mine": [
+                [true, true, true, true],
+                [true, true, true, false],
+                [false, false, false, false]
+            ],
+            "quiet": true,
+            "inherited": [true, false, false, false],
+            "reads": [1, ["7", "own", "a"], { "7": "seven", "own": "O", "a": 1 }],
+            "quietReads": true,
+            "hosts": [[true, true, true, true], [true, true, true, true], [false, false, false, false]],
+            "thrown": "no such place",
+            "asked": ["a", "a", "a", "a", "7", "7", "7", "7", "none", "none", "none", "none", "bad"],
+            "without": [false, false]
+        })
+    );
+    let not_callable = rt.execute("return make6({}, () => 1, undefined, 1)");
+    let error = not_callable.json().unwrap_err();
+    assert!(
+        error
+            .message_lossy()
+            .contains("host_items: has must be a function"),
+        "{}",
+        error.message_lossy()
     );
 }

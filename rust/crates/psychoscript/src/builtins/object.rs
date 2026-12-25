@@ -554,7 +554,7 @@ fn object_has_own(vm: &mut Vm, _this: Value, args: &[Value], _: Id) -> Res {
     fuel::with_primitives(vm, &[Hint::String], [arg(args, 1)], false, |vm, [key]| {
         let k = vm.key_of(&key)?;
         Ok(Value::Bool(match o {
-            Value::Obj(id) => vm.has_own(id, k),
+            Value::Obj(id) => vm.has_own(id, k) || vm.host_item_has(id, k)?,
             // A string reads as the array of its characters.
             Value::Str(s) => {
                 k == vm.names.length
@@ -961,12 +961,12 @@ fn own_check(
     this: Value,
     args: &[Value],
     method: &str,
-    body: impl FnOnce(&mut Vm, Atom) -> bool,
+    body: impl FnOnce(&mut Vm, Atom) -> Result<bool, Value>,
 ) -> Res {
     fuel::with_primitives(vm, &[Hint::String], [arg(args, 0)], false, |vm, [key]| {
         let k = vm.key_of(&key)?;
         require_coercible(vm, &this, method)?;
-        Ok(Value::Bool(body(vm, k)))
+        Ok(Value::Bool(body(vm, k)?))
     })
 }
 
@@ -977,8 +977,8 @@ fn proto_has_own_property(vm: &mut Vm, this: Value, args: &[Value], _: Id) -> Re
         args,
         "prototype.hasOwnProperty",
         |vm, k| match this {
-            Value::Obj(id) => vm.has_own(id, k),
-            _ => primitive_slot(vm, &this, k).is_some(),
+            Value::Obj(id) => Ok(vm.has_own(id, k) || vm.host_item_has(id, k)?),
+            _ => Ok(primitive_slot(vm, &this, k).is_some()),
         },
     )
 }
@@ -1138,7 +1138,7 @@ fn proto_is_prototype_of(vm: &mut Vm, this: Value, args: &[Value], _: Id) -> Res
 fn proto_property_is_enumerable(vm: &mut Vm, this: Value, args: &[Value], _: Id) -> Res {
     own_check(vm, this, args, "prototype.propertyIsEnumerable", |vm, k| {
         let Value::Obj(id) = this else {
-            return primitive_slot(vm, &this, k).is_some_and(|s| s.enumerable);
+            return Ok(primitive_slot(vm, &this, k).is_some_and(|s| s.enumerable));
         };
         let o = &vm.heap[id as usize];
         // A sparse array's far elements are properties, read below.
@@ -1146,11 +1146,12 @@ fn proto_property_is_enumerable(vm: &mut Vm, this: Value, args: &[Value], _: Id)
             && let Some(i) = vm.atoms.index(k)
             && items.get(i as usize).is_some_and(|s| !s.is_uninit())
         {
-            return true;
+            return Ok(true);
         }
-        o.props
-            .prop(k, &vm.shapes)
-            .is_some_and(|p| p.flags & ENUMERABLE != 0)
+        match o.props.prop(k, &vm.shapes) {
+            Some(p) => Ok(p.flags & ENUMERABLE != 0),
+            None => vm.host_item_has(id, k),
+        }
     })
 }
 

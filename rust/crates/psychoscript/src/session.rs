@@ -378,7 +378,7 @@ impl<'a> Val<'a> {
 
 /// Hook functions for [`HostCtx::host_items_with`].
 ///
-/// `get` is required; `set`, `delete`, and `keys` default to `undefined` (unset) and may each be
+/// `get` is required; `set`, `delete`, `keys`, and `has` default to `undefined` (unset) and may each be
 /// `undefined` or `null` for none, or a callable value.
 #[derive(Clone, Copy, Debug)]
 pub struct HostItemsHooks<'a> {
@@ -386,16 +386,18 @@ pub struct HostItemsHooks<'a> {
     pub(crate) set: Val<'a>,
     pub(crate) delete: Val<'a>,
     pub(crate) keys: Val<'a>,
+    pub(crate) has: Val<'a>,
 }
 
 impl<'a> HostItemsHooks<'a> {
-    /// Creates hooks with the required `get` hook and no `set`, `delete`, or `keys` hook.
+    /// Creates hooks with the required `get` hook and no `set`, `delete`, `keys`, or `has` hook.
     pub fn new(get: Val<'a>) -> Self {
         Self {
             get,
             set: Val::undefined(),
             delete: Val::undefined(),
             keys: Val::undefined(),
+            has: Val::undefined(),
         }
     }
 
@@ -414,6 +416,12 @@ impl<'a> HostItemsHooks<'a> {
     /// Sets the optional `keys` hook (`undefined` or `null` for none).
     pub fn keys(mut self, keys: Val<'a>) -> Self {
         self.keys = keys;
+        self
+    }
+
+    /// Sets the optional `has` hook (`undefined` or `null` for none).
+    pub fn has(mut self, has: Val<'a>) -> Self {
+        self.has = has;
         self
     }
 }
@@ -814,7 +822,12 @@ impl<'a> HostCtx<'a> {
     /// read during enumeration are fetched via `get(key, true)`. Display (`console.*` and [`HostCtx::format_val`])
     /// remains side-effect-free and inspects only own properties without invoking hooks.
     ///
-    /// `set`, `delete` and `keys` may each be undefined or null for none; otherwise they must be functions.
+    /// When `has` is set, `key in items`, `Object.hasOwn`, `hasOwnProperty` and `propertyIsEnumerable` call `has(key)`
+    /// with the object as `this` for a non-symbol key that neither the object nor its prototypes have, and take the
+    /// truth of its answer. Without it those see only own (and, for `in`, inherited) properties, also when `keys` is
+    /// set. An error `has` throws propagates unchanged.
+    ///
+    /// `set`, `delete`, `keys` and `has` may each be undefined or null for none; otherwise they must be functions.
     pub fn host_items_with(
         &mut self,
         proto: Val<'a>,
@@ -849,6 +862,13 @@ impl<'a> HostCtx<'a> {
         } else {
             return Err(self.type_error("host_items: keys must be a function"));
         };
+        let has = if hooks.has.is_undefined() || hooks.has.is_null() {
+            Value::Undef
+        } else if self.vm.is_callable(&hooks.has.v) {
+            hooks.has.v
+        } else {
+            return Err(self.type_error("host_items: has must be a function"));
+        };
         if self.vm.heap.marking {
             if let Some(pid) = proto {
                 self.vm.gc_shade_value(Value::Obj(pid));
@@ -857,10 +877,11 @@ impl<'a> HostCtx<'a> {
             self.vm.gc_shade_value(set);
             self.vm.gc_shade_value(delete);
             self.vm.gc_shade_value(keys);
+            self.vm.gc_shade_value(has);
         }
         let obj = crate::object::Obj::new(
             proto,
-            Kind::HostItems(Box::new([hooks.get.v, set, delete, keys])),
+            Kind::HostItems(Box::new([hooks.get.v, set, delete, keys, has])),
         );
         Ok(Val::of(Value::Obj(self.vm.alloc(obj))))
     }

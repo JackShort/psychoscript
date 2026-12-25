@@ -2420,15 +2420,16 @@ pub enum Kind {
     },
     /// A path into a host namespace among the globals, the reference's `HostNamespace`.
     Namespace(NsPath),
-    /// An ordinary object whose keys missing from it and its prototypes are the host's. The four slots are
-    /// `get`, `set`, `delete` and `keys`: a read calls `get` (this, key, computed), a write calls `set` (this, key,
+    /// An ordinary object whose keys missing from it and its prototypes are the host's. The five slots are
+    /// `get`, `set`, `delete`, `keys` and `has`: a read calls `get` (this, key, computed), a write calls `set` (this, key,
     /// value, computed) when it is a function, a delete calls `delete` (this, key, computed) when it is a function,
-    /// and enumeration calls `keys` (this) when it is a function to list the host's string keys. `computed` is
+    /// enumeration calls `keys` (this) when it is a function to list the host's string keys, and `in` and the own-key
+    /// checks call `has` (this, key) when it is a function. `computed` is
     /// `false` for a static name (`ob.k`) and `true` for a bracket key (`ob['k']`, `ob[expr]`, `ob[0]`). Made only
     /// by [`HostCtx::host_items`](crate::HostCtx::host_items),
     /// [`HostCtx::host_items_with_delete`](crate::HostCtx::host_items_with_delete) and
     /// [`HostCtx::host_items_with`](crate::HostCtx::host_items_with).
-    HostItems(Box<[Value; 4]>),
+    HostItems(Box<[Value; 5]>),
     /// Shared state of a promise's resolve/reject pair: the promise, and whether either already ran.
     Resolvers {
         promise: Id,
