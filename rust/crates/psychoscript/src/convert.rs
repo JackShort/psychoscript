@@ -941,7 +941,8 @@ fn write_fields(
             | Props::Shaped8 { shape, .. }
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => {
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => {
                 let shape = *shape;
                 if shape.is_empty() {
                     out.push_str("{}");
@@ -1113,7 +1114,8 @@ fn push_plain_walk_keys(vm: &mut Vm, id: Id, start: usize) -> Result<(), Value> 
         | Props::Shaped8 { shape, .. }
         | Props::Shaped16 { shape, .. }
         | Props::Shaped32 { shape, .. }
-        | Props::Shaped64 { shape, .. } => {
+        | Props::Shaped64 { shape, .. }
+        | Props::Shaped128 { shape, .. } => {
             if !shape.is_empty() {
                 let desc = vm.shapes.get(*shape);
                 vm.stack.reserve(desc.len());

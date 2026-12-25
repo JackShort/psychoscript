@@ -294,6 +294,12 @@ pub fn barrier_children(o: &Obj, visit: &mut impl FnMut(Ref)) {
                 t.slot_vals(&values[..]);
             }
         }
+        Props::Shaped128 { shape, values } => {
+            if !shape.is_empty() {
+                (t.0)(Ref::Shape(*shape));
+                t.slot_vals(&values[..]);
+            }
+        }
         Props::Shared(d) => {
             for p in &d.items {
                 t.atom(p.key);
@@ -378,6 +384,9 @@ pub fn gc_bulk_of<const EPHEMERONS: bool>(
             trace_shaped(&mut t, *shape, &values[..], shapes, from, to)
         }
         Props::Shaped64 { shape, values } => {
+            trace_shaped(&mut t, *shape, &values[..], shapes, from, to)
+        }
+        Props::Shaped128 { shape, values } => {
             trace_shaped(&mut t, *shape, &values[..], shapes, from, to)
         }
         Props::Shared(d) => {

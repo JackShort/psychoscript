@@ -488,6 +488,7 @@ fn shaped_slice(props: &crate::object::Props) -> Option<(crate::shape::ShapeId, 
         crate::object::Props::Shaped16 { shape, values } => Some((*shape, &values[..])),
         crate::object::Props::Shaped32 { shape, values } => Some((*shape, &values[..])),
         crate::object::Props::Shaped64 { shape, values } => Some((*shape, &values[..])),
+        crate::object::Props::Shaped128 { shape, values } => Some((*shape, &values[..])),
         _ => None,
     }
 }

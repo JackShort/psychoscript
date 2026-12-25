@@ -212,9 +212,9 @@ impl BootProps {
 ///
 /// - `Empty`: 0 B heap for property-less objects (arrays, closures, maps, sets, promises, `{}`).
 /// - `Inline1`: 0 B heap for single-property objects stored inline in the 16 B enum.
-/// - `Shaped2` / `Shaped4` / `Shaped8` / `Shaped16` / `Shaped32` / `Shaped64`: single-allocation
+/// - `Shaped2` / `Shaped4` / ... / `Shaped64` / `Shaped128`: single-allocation
 ///   hidden-class `8 B/slot` value storage paired with a [`ShapeId`](crate::shape::ShapeId) in
-///   `Vm::shapes` (covering all `MAX_SHAPE_LEN == 64` with zero double indirection).
+///   `Vm::shapes` (covering all `MAX_SHAPE_LEN == 128` with zero double indirection).
 /// - `Shared`: thin 8 B `&'static DictProps` pointing into `builtins::image()`.
 /// - `Boot`: thin 8 B `Arc<BootProps>` shared copy-on-write across `BootImage` runs.
 /// - `Dict`: thin 8 B `Box<DictProps>` fallback for deleted, reconfigured, accessor, or
@@ -250,6 +250,10 @@ pub enum Props {
     },
     Shaped64 {
         values: Box<[Slot; 64]>,
+        shape: crate::shape::ShapeId,
+    },
+    Shaped128 {
+        values: Box<[Slot; 128]>,
         shape: crate::shape::ShapeId,
     },
     Shared(&'static DictProps),
@@ -358,9 +362,15 @@ impl Props {
                         shape: crate::shape::ShapeId::EMPTY,
                     };
                 }
-                33..=crate::shape::MAX_SHAPE_LEN => {
+                33..=64 => {
                     *self = Props::Shaped64 {
                         values: Box::new([Slot::UNDEF; 64]),
+                        shape: crate::shape::ShapeId::EMPTY,
+                    };
+                }
+                65..=crate::shape::MAX_SHAPE_LEN => {
+                    *self = Props::Shaped128 {
+                        values: Box::new([Slot::UNDEF; 128]),
                         shape: crate::shape::ShapeId::EMPTY,
                     };
                 }
@@ -383,6 +393,7 @@ impl Props {
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
             | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. }
                 if !shape.is_empty() =>
             {
                 Some(*shape)
@@ -400,6 +411,7 @@ impl Props {
             Props::Shaped16 { shape, values } => Some((*shape, &values[..])),
             Props::Shaped32 { shape, values } => Some((*shape, &values[..])),
             Props::Shaped64 { shape, values } => Some((*shape, &values[..])),
+            Props::Shaped128 { shape, values } => Some((*shape, &values[..])),
             _ => None,
         }
     }
@@ -413,6 +425,7 @@ impl Props {
             Props::Shaped16 { shape, values } => Some((*shape, &mut values[..])),
             Props::Shaped32 { shape, values } => Some((*shape, &mut values[..])),
             Props::Shaped64 { shape, values } => Some((*shape, &mut values[..])),
+            Props::Shaped128 { shape, values } => Some((*shape, &mut values[..])),
             _ => None,
         }
     }
@@ -426,6 +439,7 @@ impl Props {
             Props::Shaped16 { shape, values } => Some((shape, &mut values[..])),
             Props::Shaped32 { shape, values } => Some((shape, &mut values[..])),
             Props::Shaped64 { shape, values } => Some((shape, &mut values[..])),
+            Props::Shaped128 { shape, values } => Some((shape, &mut values[..])),
             _ => None,
         }
     }
@@ -440,7 +454,8 @@ impl Props {
             | Props::Shaped8 { shape, .. }
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => shape.is_empty(),
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => shape.is_empty(),
             Props::Shared(d) => d.items.is_empty(),
             Props::Boot(b) => b.items.is_empty(),
             Props::Dict(d) => d.items.is_empty(),
@@ -457,7 +472,8 @@ impl Props {
             | Props::Shaped8 { shape, .. }
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => shapes.len_of(*shape),
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => shapes.len_of(*shape),
             Props::Shared(d) => d.items.len(),
             Props::Boot(b) => b.items.len(),
             Props::Dict(d) => d.items.len(),
@@ -490,7 +506,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
     }
 
@@ -545,7 +562,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
     }
 
@@ -559,7 +577,8 @@ impl Props {
             | Props::Shaped8 { shape, .. }
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => shapes.find(*shape, key),
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => shapes.find(*shape, key),
             Props::Shared(d) => d.find(key),
             Props::Boot(b) => b.find(key),
             Props::Dict(d) => d.find(key),
@@ -585,7 +604,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
     }
 
@@ -612,7 +632,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
     }
 
@@ -660,7 +681,8 @@ impl Props {
                     | Props::Shaped8 { .. }
                     | Props::Shaped16 { .. }
                     | Props::Shaped32 { .. }
-                    | Props::Shaped64 { .. } => unreachable!(),
+                    | Props::Shaped64 { .. }
+                    | Props::Shaped128 { .. } => unreachable!(),
                 }
             };
             *self = Props::Dict(Box::new(dict));
@@ -762,7 +784,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
         self.push_new_slot(key, slot, DEFAULT_FLAGS, shapes);
     }
@@ -961,8 +984,28 @@ impl Props {
             }
             Props::Shaped64 { shape, values } => {
                 let cur_len = shapes.len_of(*shape);
+                if shapeable && let Some(next) = shapes.transition(*shape, key, flags) {
+                    if cur_len < 64 {
+                        values[cur_len] = slot;
+                        *shape = next;
+                        return;
+                    }
+                    let mut grown = Box::new([Slot::UNDEF; 128]);
+                    grown[..64].copy_from_slice(&values[..]);
+                    grown[64] = slot;
+                    *self = Props::Shaped128 {
+                        values: grown,
+                        shape: next,
+                    };
+                    return;
+                }
+                self.make_dict_with_extra(4, shapes)
+                    .push_new_slot(key, slot, flags);
+            }
+            Props::Shaped128 { shape, values } => {
+                let cur_len = shapes.len_of(*shape);
                 if shapeable
-                    && cur_len < 64
+                    && cur_len < 128
                     && let Some(next) = shapes.transition(*shape, key, flags)
                 {
                     values[cur_len] = slot;
@@ -1118,7 +1161,8 @@ impl Props {
             | Props::Shaped8 { shape, .. }
             | Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => {
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => {
                 if shapes.find(*shape, key).is_none() {
                     return false;
                 }
@@ -1194,7 +1238,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => {
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => {
                 unreachable!("builtins::image freezes shaped props before sharing")
             }
         }
@@ -1233,7 +1278,8 @@ impl Props {
             | Props::Shaped8 { .. }
             | Props::Shaped16 { .. }
             | Props::Shaped32 { .. }
-            | Props::Shaped64 { .. } => unreachable!(),
+            | Props::Shaped64 { .. }
+            | Props::Shaped128 { .. } => unreachable!(),
         }
     }
 
@@ -1277,6 +1323,7 @@ impl Props {
             Props::Shaped16 { .. } => 16,
             Props::Shaped32 { .. } => 32,
             Props::Shaped64 { .. } => 64,
+            Props::Shaped128 { .. } => 128,
             Props::Dict(d) => d.items.capacity(),
         }
     }
@@ -1292,6 +1339,7 @@ impl Props {
             Props::Shaped16 { .. } => std::mem::size_of::<[Slot; 16]>(),
             Props::Shaped32 { .. } => std::mem::size_of::<[Slot; 32]>(),
             Props::Shaped64 { .. } => std::mem::size_of::<[Slot; 64]>(),
+            Props::Shaped128 { .. } => std::mem::size_of::<[Slot; 128]>(),
             Props::Boot(b) => {
                 if Arc::strong_count(b) == 1 || seen_shared.insert(Arc::as_ptr(b) as usize) {
                     crate::mem_stats::arc_overhead()
@@ -3206,7 +3254,8 @@ mod tests {
         assert!(!p.remove(10, &shapes));
 
         // Empty -> Inline1 -> Shaped2 -> Shaped4 -> Shaped8 -> Shaped16 -> Shaped32 -> Shaped64
-        for i in 0..40u32 {
+        // -> Shaped128
+        for i in 0..100u32 {
             p.define_field(100 + i, Value::Num(i as f64), &mut shapes);
             assert_eq!(p.len(&shapes), (i + 1) as usize);
             match i {
@@ -3216,35 +3265,36 @@ mod tests {
                 4..=7 => assert!(matches!(p, Props::Shaped8 { .. })),
                 8..=15 => assert!(matches!(p, Props::Shaped16 { .. })),
                 16..=31 => assert!(matches!(p, Props::Shaped32 { .. })),
-                _ => assert!(matches!(p, Props::Shaped64 { .. })),
+                32..=63 => assert!(matches!(p, Props::Shaped64 { .. })),
+                _ => assert!(matches!(p, Props::Shaped128 { .. })),
             }
         }
 
         // Second object with identical key sequence shares the exact same ShapeId.
         let mut p2 = Props::default();
-        for i in 0..40u32 {
+        for i in 0..100u32 {
             p2.define_field(100 + i, Value::Num((i * 10) as f64), &mut shapes);
         }
         match (&p, &p2) {
-            (Props::Shaped64 { shape: s1, .. }, Props::Shaped64 { shape: s2, .. }) => {
+            (Props::Shaped128 { shape: s1, .. }, Props::Shaped128 { shape: s2, .. }) => {
                 assert_eq!(s1, s2);
             }
-            _ => panic!("expected both objects to be Shaped64"),
+            _ => panic!("expected both objects to be Shaped128"),
         }
 
         // Deleting a non-existent key keeps Shaped intact.
         assert!(!p.remove(9999, &shapes));
-        assert!(matches!(p, Props::Shaped64 { .. }));
+        assert!(matches!(p, Props::Shaped128 { .. }));
 
         // Deleting an existing key demotes Shaped -> Dict and preserves insertion order.
         assert!(p.remove(105, &shapes));
         assert!(matches!(p, Props::Dict(_)));
-        assert_eq!(p.len(&shapes), 39);
+        assert_eq!(p.len(&shapes), 99);
         assert!(p.get(105, &shapes).is_none());
         // Re-inserting appends at the end.
         p.define_field(105, Value::Num(555.0), &mut shapes);
         let keys: Vec<u32> = p.iter(&shapes).map(|prop| prop.key).collect();
-        let mut expected: Vec<u32> = (100..140).filter(|&k| k != 105).collect();
+        let mut expected: Vec<u32> = (100..200).filter(|&k| k != 105).collect();
         expected.push(105);
         assert_eq!(keys, expected);
         assert_eq!(p.get(105, &shapes).map(num), Some(555.0));

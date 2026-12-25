@@ -5092,6 +5092,9 @@ impl Vm {
             crate::object::Props::Shaped64 { shape, values } => {
                 self.ic_read_shaped(*shape, &values[..], key, hint, ic, tag)
             }
+            crate::object::Props::Shaped128 { shape, values } => {
+                self.ic_read_shaped(*shape, &values[..], key, hint, ic, tag)
+            }
             crate::object::Props::Shared(d) => {
                 Self::ic_read_slice(&d.items, d.index.as_ref(), key, hint, ic, tag)
             }
@@ -5239,7 +5242,8 @@ impl Vm {
             | crate::object::Props::Shaped8 { shape, .. }
             | crate::object::Props::Shaped16 { shape, .. }
             | crate::object::Props::Shaped32 { shape, .. }
-            | crate::object::Props::Shaped64 { shape, .. } => {
+            | crate::object::Props::Shaped64 { shape, .. }
+            | crate::object::Props::Shaped128 { shape, .. } => {
                 let shape = *shape;
                 if shape.is_empty() {
                     return false;
@@ -5269,6 +5273,7 @@ impl Vm {
                     crate::object::Props::Shaped16 { values, .. } => values[idx] = val,
                     crate::object::Props::Shaped32 { values, .. } => values[idx] = val,
                     crate::object::Props::Shaped64 { values, .. } => values[idx] = val,
+                    crate::object::Props::Shaped128 { values, .. } => values[idx] = val,
                     _ => unreachable!("shape did not change"),
                 }
                 true

@@ -32,7 +32,7 @@ use rustc_hash::FxHashMap;
 use crate::object::{Atom, DEFAULT_FLAGS, ENUMERABLE, FIXED, WRITABLE};
 
 /// Maximum number of properties stored in a single hidden class before falling back to `Dict`.
-pub const MAX_SHAPE_LEN: usize = 64;
+pub const MAX_SHAPE_LEN: usize = 128;
 
 /// Maximum number of live non-empty shapes allocated per VM before falling back to `Dict`.
 pub const MAX_SHAPES: usize = 4096;
@@ -96,7 +96,7 @@ impl ShapeSlot {
     }
 }
 
-/// Compact 4-bit-per-slot flag storage (`32 B` for all `MAX_SHAPE_LEN = 64` slots), allocated
+/// Compact 4-bit-per-slot flag storage (`64 B` for all `MAX_SHAPE_LEN = 128` slots), allocated
 /// lazily only on shapes that contain at least one slot with `flags != DEFAULT_FLAGS`.
 struct ShapeFlags([u8; MAX_SHAPE_LEN / 2]);
 

@@ -2042,7 +2042,8 @@ impl Vm {
                 | Props::Shaped8 { shape, .. }
                 | Props::Shaped16 { shape, .. }
                 | Props::Shaped32 { shape, .. }
-                | Props::Shaped64 { shape, .. } => {
+                | Props::Shaped64 { shape, .. }
+                | Props::Shaped128 { shape, .. } => {
                     if shape.is_empty() {
                         return Ok(Vec::new());
                     }
@@ -2206,6 +2207,11 @@ impl Vm {
                     }
                 }
                 Props::Shaped64 { shape, values } => {
+                    if let Some(out) = self.shaped_own_entries(*shape, &values[..]) {
+                        return Ok(out);
+                    }
+                }
+                Props::Shaped128 { shape, values } => {
                     if let Some(out) = self.shaped_own_entries(*shape, &values[..]) {
                         return Ok(out);
                     }
@@ -2475,7 +2481,8 @@ impl Vm {
             | Props::Shaped8 { shape, .. } => (*shape, true),
             Props::Shaped16 { shape, .. }
             | Props::Shaped32 { shape, .. }
-            | Props::Shaped64 { shape, .. } => (*shape, false),
+            | Props::Shaped64 { shape, .. }
+            | Props::Shaped128 { shape, .. } => (*shape, false),
             _ => return false,
         };
         if shape.is_empty() {
@@ -2521,6 +2528,10 @@ impl Vm {
                     shape: *shape,
                     values: values.clone(),
                 },
+                Props::Shaped128 { shape, values } => Props::Shaped128 {
+                    shape: *shape,
+                    values: values.clone(),
+                },
                 _ => return false,
             };
             match &cloned {
@@ -2530,6 +2541,7 @@ impl Vm {
                 Props::Shaped16 { values, .. } => self.heap.mark_contained_slots(&values[..n]),
                 Props::Shaped32 { values, .. } => self.heap.mark_contained_slots(&values[..n]),
                 Props::Shaped64 { values, .. } => self.heap.mark_contained_slots(&values[..n]),
+                Props::Shaped128 { values, .. } => self.heap.mark_contained_slots(&values[..n]),
                 _ => {}
             }
             self.heap[target as usize].props = cloned;
@@ -2605,7 +2617,8 @@ impl Vm {
                         | Props::Shaped8 { .. }
                         | Props::Shaped16 { .. }
                         | Props::Shaped32 { .. }
-                        | Props::Shaped64 { .. } => is_shaped = true,
+                        | Props::Shaped64 { .. }
+                        | Props::Shaped128 { .. } => is_shaped = true,
                         _ => {}
                     },
                     _ => {}
