@@ -309,6 +309,9 @@ pub struct Vm {
     pub frames: Vec<Box<Frame>>,
     #[allow(clippy::vec_box)]
     pub(crate) spare_frames: Vec<Box<Frame>>,
+    /// The atoms of the ASCII names that host functions used last (`HostCtx::get`, `HostCtx::set`), kept between calls:
+    /// a host that hands out the same objects each time finds their names without hashing. By `atom_cache_slot`.
+    pub(crate) atom_cache: Box<[Atom; 128]>,
     /// The exception handlers of all frames, innermost last.
     pub(crate) handlers: Vec<Handler>,
     pub realm: Realm,
@@ -619,6 +622,7 @@ impl Vm {
             stack: Vec::with_capacity(128),
             frames: Vec::with_capacity(64),
             spare_frames: Vec::new(),
+            atom_cache: Box::new([crate::session::EMPTY_ATOM_SLOT; 128]),
             handlers: Vec::new(),
             realm: Realm::default(),
             names,

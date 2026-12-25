@@ -456,19 +456,18 @@ impl<'a> Args<'a> {
     }
 }
 
-/// Sentinel stored in [`HostCtx::atom_cache`] for an unoccupied slot.
-const EMPTY_ATOM_SLOT: crate::strings::Atom = crate::strings::Atom::MAX;
+/// Sentinel stored in `Vm::atom_cache` for an unoccupied slot.
+pub(crate) const EMPTY_ATOM_SLOT: crate::strings::Atom = crate::strings::Atom::MAX;
 
-/// Direct-mapped 8-slot index for [`HostCtx`]'s stack-resident ASCII atom cache.
+/// The slot of `Vm::atom_cache` for `name`, by its first, middle and last byte and its length: the names of one object
+/// (`rotation`, `translation`, `scale`) land in different ones.
 #[inline]
 fn atom_cache_slot(name: &str) -> usize {
     let bytes = name.as_bytes();
-    let (b0, b_last) = match (bytes.first(), bytes.last()) {
-        (Some(&a), Some(&b)) => (a, b),
-        _ => (0, 0),
-    };
-    ((b0 as usize).wrapping_mul(31) ^ (b_last as usize) ^ ((b_last as usize) >> 3) ^ bytes.len())
-        & 7
+    let at = |i: usize| bytes.get(i).map_or(0, |b| *b as usize);
+    let n = bytes.len();
+    (at(0).wrapping_mul(31) ^ at(n / 2).wrapping_mul(7) ^ at(n.wrapping_sub(1)).wrapping_mul(3) ^ n)
+        & 127
 }
 
 #[inline]
@@ -538,8 +537,6 @@ pub struct HostCtx<'a> {
     vm: &'a mut Vm,
     /// Where the host's time in the call started; the program's time in a call the host makes is the program's.
     span: Option<crate::time::Instant>,
-    /// 8-entry direct-mapped stack cache of ASCII property-key atoms (`EMPTY_ATOM_SLOT` = empty).
-    atom_cache: [crate::strings::Atom; 8],
 }
 
 pub(crate) type DirectFn =
@@ -572,11 +569,7 @@ pub(crate) fn call_direct(
 
 impl<'a> HostCtx<'a> {
     pub(crate) fn new(vm: &'a mut Vm, span: Option<crate::time::Instant>) -> Self {
-        Self {
-            vm,
-            span,
-            atom_cache: [EMPTY_ATOM_SLOT; 8],
-        }
+        Self { vm, span }
     }
 
     /// A failure as the host gets it. A labeled value met where its labels can't go (`Vm::label_signal`) has no
@@ -606,12 +599,12 @@ impl<'a> HostCtx<'a> {
 
     #[inline]
     fn cached_atom(&self, name: &str, slot: usize) -> Option<crate::strings::Atom> {
-        let cand = self.atom_cache[slot];
+        let cand = self.vm.atom_cache[slot];
         if (cand as usize) < self.vm.atoms.atoms_len() {
             let s_id = self.vm.atoms.atom_str(cand);
             if s_id != crate::strings::NO_ATOM
                 && self.vm.atoms.is_ascii(s_id)
-                && self.vm.atoms.get(s_id) == name
+                && self.vm.atoms.is(s_id, name)
             {
                 return Some(cand);
             }
@@ -641,7 +634,7 @@ impl<'a> HostCtx<'a> {
             atom
         };
         if !has_mark && self.vm.atoms.is_ascii(self.vm.atoms.atom_str(atom)) {
-            self.atom_cache[slot] = atom;
+            self.vm.atom_cache[slot] = atom;
         }
         atom
     }
@@ -969,7 +962,7 @@ impl<'a> HostCtx<'a> {
                         None => match self.vm.atoms.lookup(name) {
                             Some(k) => {
                                 if self.vm.atoms.is_ascii(self.vm.atoms.atom_str(k)) {
-                                    self.atom_cache[slot] = k;
+                                    self.vm.atom_cache[slot] = k;
                                 }
                                 k
                             }

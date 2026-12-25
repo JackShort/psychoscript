@@ -255,6 +255,15 @@ impl StrBuf {
         }
     }
 
+    /// Whether the text of a `Static`, `Inline`, or `Owned` entry is `s`, without checking that inline bytes are text.
+    #[inline(always)]
+    pub(crate) fn is_own(&self, s: &str) -> bool {
+        match &self.repr {
+            StrRepr::Inline { len, bytes, .. } => bytes[..*len as usize] == *s.as_bytes(),
+            _ => self.as_own_str() == s,
+        }
+    }
+
     /// Text of a `Static`, `Inline`, or `Owned` entry (used for `BaseStrings`, where `Grow` never occurs).
     #[inline(always)]
     pub(crate) fn as_own_str(&self) -> &str {
@@ -504,13 +513,9 @@ impl BaseStrings {
     }
 
     #[inline(always)]
-    pub(crate) fn text(&self, a: Atom) -> &str {
-        self.get(self.atom_str(a))
-    }
-
-    #[inline(always)]
     pub(crate) fn lookup_hashed(&self, s: &str, hash: u64) -> Option<Atom> {
-        self.map.find(hash, |&a| self.text(a) == s).copied()
+        let same = |&a: &Atom| self.bufs[self.atom_str(a) as usize].is_own(s);
+        self.map.find(hash, same).copied()
     }
 
     #[cfg(test)]
@@ -1411,7 +1416,22 @@ impl Strings {
         if self.map.is_empty() {
             return None;
         }
-        self.map.find(hash, |&a| self.text(a) == s).copied()
+        self.map
+            .find(hash, |&a| self.is(self.atom_str(a), s))
+            .copied()
+    }
+
+    /// Whether the string `id` is `s`: `get(id) == s` without checking that inline bytes are text.
+    #[inline(always)]
+    pub(crate) fn is(&self, id: StrId, s: &str) -> bool {
+        if id < self.base_bufs {
+            return self.base_ref().bufs[id as usize].is_own(s);
+        }
+        let buf = &self.bufs[(id - self.base_bufs) as usize];
+        match &buf.repr {
+            StrRepr::Grow { .. } => self.get(id) == s,
+            _ => buf.is_own(s),
+        }
     }
 
     /// The atom for `s` if one was ever made; no object can have a key that has no atom.
