@@ -34,13 +34,14 @@ use crate::object::{Atom, DEFAULT_FLAGS, ENUMERABLE, FIXED, WRITABLE};
 /// Maximum number of properties stored in a single hidden class before falling back to `Dict`.
 pub const MAX_SHAPE_LEN: usize = 128;
 
-/// Maximum number of live non-empty shapes allocated per VM before falling back to `Dict`.
-pub const MAX_SHAPES: usize = 4096;
+/// Maximum number of live non-empty shapes allocated per VM before falling back to `Dict`. A game whose maps are keyed
+/// by the ids of its units has thousands: every prefix of an object's keys is a shape.
+pub const MAX_SHAPES: usize = 16384;
 
 /// Maximum native heap bytes owned by a VM's [`ShapeTable`] before falling back to `Dict`.
 /// Prevents adversarial dynamic-key scripts under tight `Limits::max_heap_bytes` from amplifying
 /// unbilled shape-table memory with deep shapes + hash indices.
-pub const MAX_SHAPE_BYTES: usize = 512 * 1024;
+pub const MAX_SHAPE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Maximum outgoing transition edges on a non-root shape before falling back to `Dict`.
 pub const MAX_TRANSITIONS: usize = 32;

@@ -1461,8 +1461,8 @@ pub struct Gc {
 /// Cold per-VM GC caches released completely (`Gc::cache = None`) on `Full` trim.
 #[derive(Default)]
 struct GcCache {
-    /// Per-cycle bitset of visited `ShapeId`s (`bit = shape.0 - 1`, `len <= 64` words for
-    /// `MAX_SHAPES = 4096`; `Gc::table_bytes()` accounts actual backing capacity), deduplicating
+    /// Per-cycle bitset of visited `ShapeId`s (`bit = shape.0 - 1`, `len <= 256` words for
+    /// `MAX_SHAPES = 16384`; `Gc::table_bytes()` accounts actual backing capacity), deduplicating
     /// per-shape property-key atom marking.
     shape_seen: Vec<u64>,
     /// Cached `(protos.len(), consts.len(), templates.len())` watermark for incremental bytecode
