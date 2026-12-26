@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_parser::{ParseOptions, Parser, ParserReturn};
@@ -1355,6 +1356,8 @@ struct SymInfo {
     depth: usize,
     store: Store,
     tdz: bool,
+    /// Whether its local has a TDZ marker when its scope is entered (see `read_early`).
+    marked: bool,
     is_const: bool,
     decl_end: u32,
     switch_scoped: bool,
@@ -1927,6 +1930,7 @@ impl<'a, 's> Compiler<'a, 's> {
             || flags.is_class()
             || self.param_tdz.contains(&s);
         let decl_end = self.decl_end(s);
+        let marked = tdz && (switch_scoped || self.read_early(s, decl_end));
         let name = self.atom(self.scoping.symbol_name(s));
         self.syms.insert(
             s,
@@ -1934,6 +1938,7 @@ impl<'a, 's> Compiler<'a, 's> {
                 depth: self.depth(),
                 store,
                 tdz,
+                marked,
                 is_const: flags.contains(SymbolFlags::ConstVariable),
                 decl_end,
                 switch_scoped,
@@ -1954,6 +1959,26 @@ impl<'a, 's> Compiler<'a, 's> {
             end = end.max(self.nodes.kind(r.declaration).span().end);
         }
         end
+    }
+
+    /// Whether some reference to a block-scoped binding may run before its declaration has: only then does its local
+    /// need a TDZ marker, since every other read of it is unchecked (`needs_check`).
+    fn read_early(&self, s: SymbolId, decl_end: u32) -> bool {
+        // The head of a `for...of`/`for...in` comes after the loop's bindings and runs before they are set.
+        let head = self
+            .nodes
+            .ancestor_kinds(self.scoping.symbol_declaration(s))
+            .find_map(|k| match k {
+                AstKind::VariableDeclarator(_) | AstKind::VariableDeclaration(_) => None,
+                AstKind::ForOfStatement(f) => Some(Some(f.right.span())),
+                AstKind::ForInStatement(f) => Some(Some(f.right.span())),
+                _ => Some(None),
+            })
+            .flatten();
+        self.scoping.get_resolved_references(s).any(|r| {
+            let at = self.nodes.kind(r.node_id()).span().start;
+            at < decl_end || head.is_some_and(|h| at >= h.start && at < h.end)
+        })
     }
 
     /// Emits a scope's entry: fresh cells, TDZ markers, `var` initial values.
@@ -1978,7 +2003,7 @@ impl<'a, 's> Compiler<'a, 's> {
                     }
                 }
                 Store::Local(l) => {
-                    if info.tdz {
+                    if info.marked {
                         self.emit(Op::Uninit);
                         self.emit(Op::SetLocal(l));
                     }
@@ -2401,7 +2426,13 @@ impl<'a, 's> Compiler<'a, 's> {
     }
 
     fn needs_check(&self, info: &SymInfo, ref_pos: u32) -> bool {
-        info.tdz && (info.depth != self.depth() || info.switch_scoped || ref_pos < info.decl_end)
+        let check = info.tdz
+            && (info.depth != self.depth() || info.switch_scoped || ref_pos < info.decl_end);
+        debug_assert!(
+            !check || info.marked || matches!(info.store, Store::Cell(_)),
+            "a checked read of a binding without its marker"
+        );
+        check
     }
 
     fn resolve_upval(&mut self, depth: usize, s: SymbolId) -> R<u32> {
@@ -5974,6 +6005,7 @@ impl<'a, 's> Compiler<'a, 's> {
                 depth: self.depth(),
                 store: Store::Cell(c),
                 tdz,
+                marked: tdz,
                 is_const: true,
                 decl_end: u32::MAX,
                 switch_scoped: false,
