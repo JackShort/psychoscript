@@ -1534,6 +1534,49 @@ impl Vm {
         self.alloc_checked(Obj::new_contained(Some(proto), Kind::Array(items), false))
     }
 
+    /// Makes a literal's object (`Op::Object`) from the top `n` stack slots and the keys that the instructions from `at`
+    /// name. Returns `Id::MAX` as `new_array_op`.
+    #[inline(never)]
+    fn new_object_from_stack(&mut self, func: &FuncProto, at: usize, n: usize, ic: usize) -> Id {
+        use std::sync::atomic::Ordering::Relaxed;
+        // Made first, so that its values are still on the stack if the collector runs.
+        let id = self.new_object_op();
+        if id == Id::MAX {
+            return id;
+        }
+        let start = self.stack.len() - n;
+        let keys = func.code[at..at + n].iter().map(|op| match op {
+            Op::DefineField(a) => *a,
+            _ => unreachable!("an object's keys follow it"),
+        });
+        let Vm {
+            stack,
+            heap,
+            shapes,
+            ..
+        } = self;
+        let values = &stack[start..];
+        heap.mark_contained_slots(values);
+        let props = &mut heap[id as usize].props;
+        if n > 1 {
+            let ic = &func.ic_slots()[ic];
+            let hint = crate::shape::ShapeId(ic.load(Relaxed));
+            if let Some(shape) = shapes.of_literal(hint, n, keys.clone()) {
+                if shape != hint {
+                    ic.store(shape.0, Relaxed);
+                }
+                *props = crate::object::Props::shaped(shape, values);
+                stack.truncate(start);
+                return id;
+            }
+        }
+        for (key, &value) in keys.zip(values) {
+            props.define_field_slot(key, value, shapes);
+        }
+        stack.truncate(start);
+        id
+    }
+
     /// `new_array` for inline dispatch-loop instructions whose `pc` has not been flushed: returns `Id::MAX` only when
     /// this allocation raises `ObjectLimitExceeded`, so `throw!` records the exact instruction site.
     #[inline(never)]
@@ -6797,6 +6840,14 @@ impl Vm {
                         }
                         self.push(Value::Obj(id));
                     }
+                    Op::Object(n, ic) => {
+                        let id = self.new_object_from_stack(func, pc, n as usize, ic as usize);
+                        if id == Id::MAX {
+                            throw!(Value::Undef);
+                        }
+                        self.push(Value::Obj(id));
+                        pc += n as usize;
+                    }
                     Op::NewArray(n) => {
                         let id = self.new_array_from_stack(n as usize);
                         if id == Id::MAX {
@@ -9359,6 +9410,7 @@ mod string_ic_tests {
                             | Op::GetPropLocal(_, _)
                             | Op::SetProp(_, _)
                             | Op::GetMethod(_, _)
+                            | Op::Object(_, _)
                     )
                 })
                 .count();

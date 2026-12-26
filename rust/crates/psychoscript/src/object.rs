@@ -326,6 +326,48 @@ impl Props {
         props
     }
 
+    /// The properties of `shape`, two or more, with these values.
+    #[inline]
+    pub(crate) fn shaped(shape: crate::shape::ShapeId, values: &[Slot]) -> Props {
+        #[inline]
+        fn room<const N: usize>(values: &[Slot]) -> Box<[Slot; N]> {
+            let mut room = [Slot::UNDEF; N];
+            room[..values.len()].copy_from_slice(values);
+            Box::new(room)
+        }
+        debug_assert!(values.iter().all(|v| !v.is_uninit()));
+        match values.len() {
+            0..=2 => Props::Shaped2 {
+                values: room(values),
+                shape,
+            },
+            3..=4 => Props::Shaped4 {
+                values: room(values),
+                shape,
+            },
+            5..=8 => Props::Shaped8 {
+                values: room(values),
+                shape,
+            },
+            9..=16 => Props::Shaped16 {
+                values: room(values),
+                shape,
+            },
+            17..=32 => Props::Shaped32 {
+                values: room(values),
+                shape,
+            },
+            33..=64 => Props::Shaped64 {
+                values: room(values),
+                shape,
+            },
+            _ => Props::Shaped128 {
+                values: room(values),
+                shape,
+            },
+        }
+    }
+
     /// Room for exactly `n` properties, for an object whose count is known as it is made.
     #[inline]
     pub fn reserve_exact(&mut self, n: usize) {

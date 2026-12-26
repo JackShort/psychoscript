@@ -356,6 +356,33 @@ impl ShapeTable {
         None
     }
 
+    /// The shape of a literal with these `n` keys, in order and all different: `hint` if it is that one, else the one
+    /// the transitions lead to. `None` when a cap is hit.
+    #[inline]
+    pub fn of_literal(
+        &mut self,
+        hint: ShapeId,
+        n: usize,
+        keys: impl Iterator<Item = Atom> + Clone,
+    ) -> Option<ShapeId> {
+        if let Some(shape) = self.shapes.get((hint.0 as usize).wrapping_sub(1))
+            && shape.flags.is_none()
+            && shape.keys.len() == n
+            && shape
+                .keys
+                .iter()
+                .zip(keys.clone())
+                .all(|(&(k, ()), key)| k == key)
+        {
+            return Some(hint);
+        }
+        let mut shape = ShapeId::EMPTY;
+        for key in keys {
+            shape = self.transition(shape, key, DEFAULT_FLAGS)?;
+        }
+        Some(shape)
+    }
+
     /// Conservative lower-bound marginal bytes needed to add a new shape with `new_len` slots.
     #[inline]
     fn estimate_new_shape_bytes(&self, new_len: usize, needs_flags: bool) -> usize {

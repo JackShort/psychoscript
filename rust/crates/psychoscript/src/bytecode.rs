@@ -141,6 +141,9 @@ pub enum Op {
     DefineClassField(Atom, bool),
     /// A new object; the operand is how many properties its literal names, which it gets room for at once.
     NewObject(u32),
+    /// A literal of plain fields, made at once: `v1..vn -> [object]`. The `n` `DefineField`s after it name the keys, in
+    /// order, and don't run. The second operand is its inline-cache slot.
+    Object(u32, u32),
     NewArray(u32),
     ArrayPush,
     ArraySpread,
@@ -581,6 +584,7 @@ pub(crate) fn rebase_op(
         | Op::Home
         | Op::CtorReturn(_)
         | Op::NewObject(_)
+        | Op::Object(..)
         | Op::NewArray(_)
         | Op::ArrayPush
         | Op::ArraySpread
@@ -696,7 +700,10 @@ pub(crate) fn assign_ic_slots(code: &mut [Op]) -> u32 {
     let mut next: u32 = 0;
     for op in code.iter_mut() {
         match op {
-            Op::GetProp(_, slot) | Op::SetProp(_, slot) | Op::GetMethod(_, slot) => {
+            Op::GetProp(_, slot)
+            | Op::SetProp(_, slot)
+            | Op::GetMethod(_, slot)
+            | Op::Object(_, slot) => {
                 *slot = next.min(u32::MAX - 1);
                 next = next.saturating_add(1);
             }

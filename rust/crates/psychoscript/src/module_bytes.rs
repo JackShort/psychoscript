@@ -696,6 +696,7 @@ define_op_codec! {
     172 => Dot2Locals u32_u32,
     173 => ForLoopLt u32_u32,
     174 => ForLoopLe u32_u32,
+    177 => Object u32_ic,
 }
 
 // ---------- encode ----------
@@ -1548,6 +1549,15 @@ fn validate_program(program: &Program, atoms: &ModuleStrings, source_code_len: u
                     if n > max_new_object_props {
                         return Err(DecodeError::new(format!(
                             "Invalid module bytes: NewObject property reservation {n} exceeds cap ({max_new_object_props})."
+                        )));
+                    }
+                }
+
+                Op::Object(n, _) => {
+                    let keys = proto.code.get(pc + 1..).and_then(|c| c.get(..n as usize));
+                    if !keys.is_some_and(|k| k.iter().all(|op| matches!(op, Op::DefineField(_)))) {
+                        return Err(DecodeError::new(format!(
+                            "Invalid module bytes: Object without its {n} keys."
                         )));
                     }
                 }

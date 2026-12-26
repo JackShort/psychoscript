@@ -5222,7 +5222,42 @@ impl<'a, 's> Compiler<'a, 's> {
         Ok(())
     }
 
+    /// The keys of a literal of only plain fields, all different.
+    fn plain_keys(o: &ObjectExpression<'_>) -> Option<Vec<String>> {
+        if o.properties.is_empty() || o.properties.len() > crate::shape::MAX_SHAPE_LEN {
+            return None;
+        }
+        let mut seen = FxHashSet::default();
+        o.properties
+            .iter()
+            .map(|p| match p {
+                ObjectPropertyKind::ObjectProperty(p)
+                    if p.kind == PropertyKind::Init && !p.method =>
+                {
+                    static_key(&p.key, p.computed).filter(|k| seen.insert(k.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     fn object_lit(&mut self, o: &'a ObjectExpression<'a>) -> R<()> {
+        if let Some(keys) = Self::plain_keys(o) {
+            let start = self.pos;
+            for (p, k) in o.properties.iter().zip(&keys) {
+                if let ObjectPropertyKind::ObjectProperty(p) = p {
+                    self.pos = p.span.start;
+                    self.expr_named(&p.value, Some(k))?;
+                }
+            }
+            self.pos = start;
+            self.emit(Op::Object(keys.len() as u32, 0));
+            for k in &keys {
+                let a = self.atom(k);
+                self.emit(Op::DefineField(a));
+            }
+            return Ok(());
+        }
         let named = o
             .properties
             .iter()
