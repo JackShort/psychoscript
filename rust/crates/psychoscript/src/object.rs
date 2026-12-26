@@ -328,14 +328,19 @@ impl Props {
 
     /// The properties of `shape`, two or more, with these values.
     #[inline]
-    pub(crate) fn shaped(shape: crate::shape::ShapeId, values: &[Slot]) -> Props {
+    pub(crate) fn shaped(
+        shape: crate::shape::ShapeId,
+        values: impl ExactSizeIterator<Item = Slot>,
+    ) -> Props {
         #[inline]
-        fn room<const N: usize>(values: &[Slot]) -> Box<[Slot; N]> {
+        fn room<const N: usize>(values: impl Iterator<Item = Slot>) -> Box<[Slot; N]> {
             let mut room = [Slot::UNDEF; N];
-            room[..values.len()].copy_from_slice(values);
+            for (to, v) in room.iter_mut().zip(values) {
+                debug_assert!(!v.is_uninit());
+                *to = v;
+            }
             Box::new(room)
         }
-        debug_assert!(values.iter().all(|v| !v.is_uninit()));
         match values.len() {
             0..=2 => Props::Shaped2 {
                 values: room(values),

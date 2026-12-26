@@ -599,7 +599,7 @@ impl<'a> HostCtx<'a> {
 
     #[inline]
     fn cached_atom(&self, name: &str, slot: usize) -> Option<crate::strings::Atom> {
-        let cand = self.vm.atom_cache[slot];
+        let cand = self.vm.atom_cache.atoms[slot];
         if (cand as usize) < self.vm.atoms.atoms_len() {
             let s_id = self.vm.atoms.atom_str(cand);
             if s_id != crate::strings::NO_ATOM
@@ -634,7 +634,7 @@ impl<'a> HostCtx<'a> {
             atom
         };
         if !has_mark && self.vm.atoms.is_ascii(self.vm.atoms.atom_str(atom)) {
-            self.vm.atom_cache[slot] = atom;
+            self.vm.atom_cache.atoms[slot] = atom;
         }
         atom
     }
@@ -764,6 +764,65 @@ impl<'a> HostCtx<'a> {
             self.vm.heap[id as usize].props.reserve_exact(cap);
         }
         Val::of(Value::Obj(id))
+    }
+
+    /// A new object with these fields, its own whatever `Object.prototype` holds, as `JSON.parse` makes them: of a name
+    /// given twice, the last value counts. Faster than a [`set`](Self::set) for each, above all for an object with the
+    /// names of an earlier one in the same order.
+    pub fn object_from(&mut self, fields: &[(&str, Val<'a>)]) -> Val<'a> {
+        let id = self.vm.new_object();
+        let made = Val::of(Value::Obj(id));
+        let (Some((first, _)), Some((last, _))) = (fields.first(), fields.last()) else {
+            return made;
+        };
+        for (_, v) in fields {
+            self.vm.heap.mark_contained_slot(Slot::pack(v.v));
+            if self.vm.heap.marking {
+                self.vm.gc_shade_value(v.v);
+            }
+        }
+        self.vm
+            .charge_heap(crate::heap::PROPERTY_BYTES * fields.len() as u64);
+        let slot = (atom_cache_slot(first)
+            .wrapping_add(atom_cache_slot(last).wrapping_mul(5))
+            .wrapping_add(fields.len().wrapping_mul(13)))
+            % self.vm.atom_cache.shapes.len();
+        let vm = &mut *self.vm;
+        let (shape, shade) = (vm.atom_cache.shapes[slot], vm.gc_running());
+        // Its names are compared as text, as the shape may have been freed, or its atoms given to other names.
+        let known = vm.shapes.plain(shape, fields.len()).filter(|keys| {
+            keys.iter().zip(fields).all(|(&(key, ()), (name, _))| {
+                vm.atoms.atom_str_get(key).is_some_and(|text| {
+                    text != crate::strings::NO_ATOM
+                        && vm.atoms.is_ascii(text)
+                        && vm.atoms.is(text, name)
+                })
+            })
+        });
+        if let Some(keys) = known {
+            if shade {
+                for &(key, ()) in keys {
+                    vm.atoms.shade_atom(key);
+                }
+            }
+            let values = fields.iter().map(|(_, v)| Slot::pack(v.v));
+            vm.heap[id as usize].props = crate::object::Props::shaped(shape, values);
+            return made;
+        }
+        self.vm.heap[id as usize]
+            .props
+            .reserve_exact(fields.len().min(MAX_PREALLOC_CAP));
+        for (name, v) in fields {
+            let key = self.key(name);
+            let vm = &mut *self.vm;
+            vm.heap[id as usize]
+                .props
+                .define_field_slot(key, Slot::pack(v.v), &mut vm.shapes);
+        }
+        if let Some(shape) = self.vm.heap[id as usize].props.shape_id() {
+            self.vm.atom_cache.shapes[slot] = shape;
+        }
+        made
     }
 
     /// A new object with prototype `proto` (an object, or null) whose keys missing from it and its prototypes are
@@ -962,7 +1021,7 @@ impl<'a> HostCtx<'a> {
                         None => match self.vm.atoms.lookup(name) {
                             Some(k) => {
                                 if self.vm.atoms.is_ascii(self.vm.atoms.atom_str(k)) {
-                                    self.vm.atom_cache[slot] = k;
+                                    self.vm.atom_cache.atoms[slot] = k;
                                 }
                                 k
                             }

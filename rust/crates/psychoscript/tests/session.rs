@@ -372,6 +372,51 @@ fn direct_functions_read_and_make_values_in_place() {
 }
 
 #[test]
+fn a_direct_function_makes_an_object_from_its_fields() {
+    let rt = Runtime::make().globals(|_| {
+        [(
+            "make",
+            HostFunction::direct(|ctx, args| {
+                let names = ctx.text(args.get(0)).unwrap_or_default().into_owned();
+                let names: Vec<&str> = names.split(' ').filter(|n| !n.is_empty()).collect();
+                let v = args.get(1);
+                let fields: Vec<_> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (*n, if i == 0 { v } else { Val::num(i as f64) }))
+                    .collect();
+                Ok(ctx.object_from(&fields))
+            }),
+        )]
+    });
+    assert_eq!(
+        ok(&rt.execute(
+            r#"
+            const out = [], many = Array.from({ length: 150 }, (_, i) => "k" + i).join(" ")
+            for (let i = 0; i < 3; i++) {
+                const o = make("b a", { i }), p = make("b a c", i), twice = make("x y x", i)
+                o.a++
+                o.d = i
+                out.push(o, make("", 1), make("a", i), p, twice, make("b 2 1 é", i), Object.keys(make(many, i)).length)
+            }
+            const q = make("__proto__ toString", 7)
+            out.push(Object.getPrototypeOf(q) === Object.prototype, Object.keys(q), q.toString)
+            return out
+            "#
+        )),
+        json!([
+            {"b": {"i": 0}, "a": 2, "d": 0}, {}, {"a": 0}, {"b": 0, "a": 1, "c": 2}, {"x": 2, "y": 1},
+            {"1": 2, "2": 1, "b": 0, "é": 3}, 150,
+            {"b": {"i": 1}, "a": 2, "d": 1}, {}, {"a": 1}, {"b": 1, "a": 1, "c": 2}, {"x": 2, "y": 1},
+            {"1": 2, "2": 1, "b": 1, "é": 3}, 150,
+            {"b": {"i": 2}, "a": 2, "d": 2}, {}, {"a": 2}, {"b": 2, "a": 1, "c": 2}, {"x": 2, "y": 1},
+            {"1": 2, "2": 1, "b": 2, "é": 3}, 150,
+            true, ["__proto__", "toString"], 1
+        ])
+    );
+}
+
+#[test]
 fn direct_functions_are_host_calls() {
     let slept = HostFunction::direct(|_, _| {
         std::thread::sleep(Duration::from_millis(200));

@@ -356,6 +356,13 @@ impl ShapeTable {
         None
     }
 
+    /// The keys of `hint`, a remembered shape that may be gone by now, if it still is one of `n` plain fields.
+    #[inline(always)]
+    pub fn plain(&self, hint: ShapeId, n: usize) -> Option<&[(Atom, ())]> {
+        let shape = self.shapes.get((hint.0 as usize).wrapping_sub(1))?;
+        (shape.flags.is_none() && shape.keys.len() == n).then_some(&shape.keys)
+    }
+
     /// The shape of a literal with these `n` keys, in order and all different: `hint` if it is that one, else the one
     /// the transitions lead to. `None` when a cap is hit.
     #[inline]
@@ -365,14 +372,9 @@ impl ShapeTable {
         n: usize,
         keys: impl Iterator<Item = Atom> + Clone,
     ) -> Option<ShapeId> {
-        if let Some(shape) = self.shapes.get((hint.0 as usize).wrapping_sub(1))
-            && shape.flags.is_none()
-            && shape.keys.len() == n
-            && shape
-                .keys
-                .iter()
-                .zip(keys.clone())
-                .all(|(&(k, ()), key)| k == key)
+        if self
+            .plain(hint, n)
+            .is_some_and(|k| k.iter().zip(keys.clone()).all(|(&(k, ()), key)| k == key))
         {
             return Some(hint);
         }

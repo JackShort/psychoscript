@@ -309,9 +309,9 @@ pub struct Vm {
     pub frames: Vec<Box<Frame>>,
     #[allow(clippy::vec_box)]
     pub(crate) spare_frames: Vec<Box<Frame>>,
-    /// The atoms of the ASCII names that host functions used last (`HostCtx::get`, `HostCtx::set`), kept between calls:
-    /// a host that hands out the same objects each time finds their names without hashing. By `atom_cache_slot`.
-    pub(crate) atom_cache: Box<[Atom; 128]>,
+    /// What host functions used last, kept between calls: a host that hands out the same objects each time finds their
+    /// names without hashing, and their shapes without looking for them.
+    pub(crate) atom_cache: Box<HostNames>,
     /// The exception handlers of all frames, innermost last.
     pub(crate) handlers: Vec<Handler>,
     pub realm: Realm,
@@ -474,6 +474,14 @@ pub struct Vm {
     pub(crate) labels: Option<Box<crate::label_vm::LabelState>>,
 }
 
+/// The names and shapes that host functions used last.
+pub(crate) struct HostNames {
+    /// The atoms of ASCII names (`HostCtx::get`, `HostCtx::set`), by `atom_cache_slot`.
+    pub(crate) atoms: [Atom; 128],
+    /// The shapes of the objects that `HostCtx::object_from` made, by their first and last name and how many there are.
+    pub(crate) shapes: [crate::shape::ShapeId; 64],
+}
+
 /// Distinct named module sources and exact load order of dynamically appended bytecode chunks.
 #[derive(Default)]
 pub(crate) struct LoadedCodeState {
@@ -622,7 +630,10 @@ impl Vm {
             stack: Vec::with_capacity(128),
             frames: Vec::with_capacity(64),
             spare_frames: Vec::new(),
-            atom_cache: Box::new([crate::session::EMPTY_ATOM_SLOT; 128]),
+            atom_cache: Box::new(HostNames {
+                atoms: [crate::session::EMPTY_ATOM_SLOT; 128],
+                shapes: [crate::shape::ShapeId::EMPTY; 64],
+            }),
             handlers: Vec::new(),
             realm: Realm::default(),
             names,
@@ -1565,7 +1576,7 @@ impl Vm {
                 if shape != hint {
                     ic.store(shape.0, Relaxed);
                 }
-                *props = crate::object::Props::shaped(shape, values);
+                *props = crate::object::Props::shaped(shape, values.iter().copied());
                 stack.truncate(start);
                 return id;
             }

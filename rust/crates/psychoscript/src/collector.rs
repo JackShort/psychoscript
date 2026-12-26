@@ -2468,10 +2468,16 @@ impl Vm {
         }
     }
 
+    /// Whether a cycle is running, so that atoms stored now need `Strings::shade_atom`.
+    #[inline]
+    pub(crate) fn gc_running(&self) -> bool {
+        self.gc.phase != Phase::Idle
+    }
+
     /// Shades an atom stored into VM root tables during an active GC cycle.
     #[inline]
     pub(crate) fn gc_shade_atom(&mut self, a: Atom) {
-        if self.gc.phase != Phase::Idle {
+        if self.gc_running() {
             self.atoms.shade_atom(a);
         }
     }
