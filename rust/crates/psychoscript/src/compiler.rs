@@ -1763,6 +1763,43 @@ impl<'a, 's> Compiler<'a, 's> {
         f.code.len() as u32
     }
 
+    /// Tests a condition: jumps when its truth is `when`, else goes on. Returns the jumps, to patch. `&&`, `||` and `!`
+    /// jump by themselves, so no value is made of them only to be tested again.
+    fn jump_when(&mut self, test: &'a Expression<'a>, when: bool) -> R<Vec<usize>> {
+        let plain = test.without_parentheses();
+        if self.eval_const_expr(plain).is_none() {
+            match plain {
+                Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+                    return self.jump_when(&u.argument, !when);
+                }
+                Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
+                    // The truth of the left side that settles the whole.
+                    let settles = l.operator == LogicalOperator::Or;
+                    let left = self.jump_when(&l.left, settles)?;
+                    let right = self.jump_when(&l.right, when)?;
+                    if settles == when {
+                        return Ok([left, right].concat());
+                    }
+                    self.patch_all(left);
+                    return Ok(right);
+                }
+                _ => {}
+            }
+        }
+        self.expr(test)?;
+        Ok(vec![self.emit(if when {
+            Op::JumpIfTrue(0)
+        } else {
+            Op::JumpIfFalse(0)
+        })])
+    }
+
+    fn patch_all(&mut self, jumps: Vec<usize>) {
+        for at in jumps {
+            self.patch(at);
+        }
+    }
+
     fn patch(&mut self, at: usize) {
         let target = self.here();
         let op = &mut self.f().code[at];
@@ -3663,17 +3700,16 @@ impl<'a, 's> Compiler<'a, 's> {
             Statement::VariableDeclaration(d) => self.var_decl(d),
             Statement::FunctionDeclaration(_) => Ok(()),
             Statement::IfStatement(s) => {
-                self.expr(&s.test)?;
-                let j = self.emit(Op::JumpIfFalse(0));
+                let unless = self.jump_when(&s.test, false)?;
                 self.stmt(&s.consequent)?;
                 match &s.alternate {
                     Some(alt) => {
                         let end = self.emit(Op::Jump(0));
-                        self.patch(j);
+                        self.patch_all(unless);
                         self.stmt(alt)?;
                         self.patch(end);
                     }
-                    None => self.patch(j),
+                    None => self.patch_all(unless),
                 }
                 Ok(())
             }
@@ -4115,13 +4151,12 @@ impl<'a, 's> Compiler<'a, 's> {
 
     fn while_loop(&mut self, w: &'a WhileStatement<'a>, labels: Vec<&'a str>) -> R<()> {
         let top = self.here();
-        self.expr(&w.test)?;
-        let exit = self.emit(Op::JumpIfFalse(0));
+        let exit = self.jump_when(&w.test, false)?;
         self.push_loop(labels, None);
         self.stmt(&w.body)?;
         self.emit(Op::Jump(top));
         let breaks = self.pop_loop_continues(top);
-        self.patch(exit);
+        self.patch_all(exit);
         for b in breaks {
             self.patch(b);
         }
@@ -4222,11 +4257,8 @@ impl<'a, 's> Compiler<'a, 's> {
         }
         let top = self.here();
         let exit = match &f.test {
-            Some(t) => {
-                self.expr(t)?;
-                Some(self.emit(Op::JumpIfFalse(0)))
-            }
-            None => None,
+            Some(t) => self.jump_when(t, false)?,
+            None => Vec::new(),
         };
         self.push_loop(labels, None);
         self.stmt(&f.body)?;
@@ -4241,9 +4273,7 @@ impl<'a, 's> Compiler<'a, 's> {
             self.expr_stmt(u)?;
         }
         self.emit(Op::Jump(top));
-        if let Some(e) = exit {
-            self.patch(e);
-        }
+        self.patch_all(exit);
         for b in breaks {
             self.patch(b);
         }
@@ -4938,11 +4968,10 @@ impl<'a, 's> Compiler<'a, 's> {
                 self.patch(j);
             }
             Expression::ConditionalExpression(c) => {
-                self.expr(&c.test)?;
-                let j = self.emit(Op::JumpIfFalse(0));
+                let unless = self.jump_when(&c.test, false)?;
                 self.expr(&c.consequent)?;
                 let end = self.emit(Op::Jump(0));
-                self.patch(j);
+                self.patch_all(unless);
                 self.expr(&c.alternate)?;
                 self.patch(end);
             }
